@@ -1181,7 +1181,7 @@ def test_create_subscribes_tui_session_via_session_key(monkeypatch, worker_env):
     monkeypatch.delenv("HERMES_SESSION_CHAT_ID", raising=False)
     monkeypatch.delenv("HERMES_SESSION_THREAD_ID", raising=False)
     monkeypatch.delenv("HERMES_SESSION_USER_ID", raising=False)
-    monkeypatch.setenv("HERMES_SESSION_KEY", "tui-session-abc")
+    monkeypatch.setenv("HERMES_SESSION_KEY", "agent:main:tui:dm:tui-session-abc")
     monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
 
     out = kt._handle_create({
@@ -1196,7 +1196,7 @@ def test_create_subscribes_tui_session_via_session_key(monkeypatch, worker_env):
     subs = _sub_index(_list_subs_for_task(new_tid))
     assert len(subs) == 1
     assert subs[0]["platform"] == "tui"
-    assert subs[0]["chat_id"] == "tui-session-abc"
+    assert subs[0]["chat_id"] == "agent:main:tui:dm:tui-session-abc"
     assert subs[0]["chat_type"] == "dm"
     assert subs[0]["delivery_mode"] == "notify"
 
@@ -1239,7 +1239,7 @@ def test_create_tui_subscription_binds_to_live_session_after_compaction_fork(mon
 
     monkeypatch.delenv("HERMES_SESSION_PLATFORM", raising=False)
     monkeypatch.delenv("HERMES_SESSION_CHAT_ID", raising=False)
-    monkeypatch.setenv("HERMES_SESSION_KEY", stale)
+    monkeypatch.setenv("HERMES_SESSION_KEY", f"agent:main:tui:dm:{stale}")
     monkeypatch.delenv("HERMES_SESSION_ID", raising=False)
     monkeypatch.setenv("HERMES_PROFILE", "default")
 
@@ -1254,7 +1254,7 @@ def test_create_tui_subscription_binds_to_live_session_after_compaction_fork(mon
     subs = _sub_index(_list_subs_for_task(d["task_id"]))
     assert len(subs) == 1
     assert subs[0]["platform"] == "tui"
-    assert subs[0]["chat_id"] == live
+    assert subs[0]["chat_id"] == f"agent:main:tui:dm:{live}"
 
 
 def test_live_tui_session_key_uses_profile_store(monkeypatch, tmp_path):
@@ -1276,7 +1276,7 @@ def test_live_tui_session_key_uses_profile_store(monkeypatch, tmp_path):
 
     monkeypatch.setattr(profiles_mod, "profile_exists", lambda name: name == "teamx")
     monkeypatch.setattr(profiles_mod, "get_profile_dir", lambda name: str(store))
-    assert kt._live_tui_session_key(stale, "teamx") == live
+    assert kt._live_tui_session_key(f"agent:teamx:tui:dm:{stale}", "teamx") == f"agent:teamx:tui:dm:{live}"
 
 
 def test_live_tui_session_key_fails_open_to_original_key(monkeypatch):

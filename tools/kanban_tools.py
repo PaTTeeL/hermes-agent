@@ -1194,10 +1194,14 @@ def _handle_create(args: dict, **kw) -> str:
 
 def _live_tui_session_key(session_key: str, profile: Optional[str]) -> str:
     """Re-resolve a TUI session key at subscribe time: the inherited ``HERMES_SESSION_KEY``
-    can name a session already superseded by a compaction fork, and a subscription bound to
+    can name a session already superseded by a compression fork, and a subscription bound to
     the dead key silently drops every later completion notification (#110068). Maps the key
     to its continuation tip via the session store's lineage walk. Best-effort, fail-open:
-    any error (or an unresolvable key) returns *session_key* unchanged."""
+    any error (or an unresolvable key) returns *session_key* unchanged.
+
+    ``HERMES_SESSION_KEY`` carries the full routing key
+    (``agent:<profile>:<platform>:<dm>:<session id>``) while the lineage walk addresses a
+    session by id, so the trailing segment is what gets resolved."""
     home = None
     if profile and profile != "default":
         try:
@@ -1207,15 +1211,20 @@ def _live_tui_session_key(session_key: str, profile: Optional[str]) -> str:
                 home = Path(get_profile_dir(profile))
         except Exception:
             home = None
+    session_id = session_key.rsplit(":", 1)[-1] or session_key
     try:
         from persistence_assembly import open_persistence, profile_scope
         persistence = open_persistence(profile_scope(home=home))
         try:
-            return persistence.lineage.resolve_resume_target(session_key) or session_key
+            resolved = persistence.lineage.resolve_resume_target(session_id)
         finally:
             persistence.close()
     except Exception:
         return session_key
+    if resolved and resolved != session_id:
+        # Keep the key shape: only the trailing session id moves to the continuation tip.
+        return session_key.rsplit(":", 1)[0] + ":" + resolved
+    return session_key
 
 
 def _resolve_notify_target() -> Optional[dict[str, Any]]:
