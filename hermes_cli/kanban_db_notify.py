@@ -64,6 +64,12 @@ def _decode_notify_delivery_metadata(raw: Any) -> dict[str, Any]:
     return {str(key): value for key, value in data.items() if isinstance(value, _SCALAR_TYPES)}
 
 
+# Platforms whose adapter has no usable passive send(): the wake self-post IS the
+# delivery on those paths, so the default delivery mode carries a wake. ``local``
+# answers with a no-op success, which made an omitted mode consume events while the
+# session received nothing — the same failure ``api_server``'s default avoids.
+_NO_PASSIVE_SEND_DEFAULT_MODE = {"local": "wake", "api_server": "notify+wake"}
+
 def add_notify_sub(
     conn: sqlite3.Connection,
     *,
@@ -85,17 +91,20 @@ def add_notify_sub(
     replayed on active wake: ``build_session_key`` prefers the alt id, so
     omitting it would key the wake into a different session. ``None`` keeps an
     existing row's value. ``delivery_mode``: ``None`` leaves an existing row
-    untouched, an explicit valid value is last-write-wins, unknown falls back
-    to ``"notify"``. ``delivery_metadata`` merges supplied routing anchors
+    untouched, an explicit valid value is last-write-wins, and an omitted or unknown
+    value takes the platform's default (``wake`` for ``local``, ``notify+wake`` for
+    ``api_server``, ``notify`` elsewhere — see :data:`_NO_PASSIVE_SEND_DEFAULT_MODE`).
+    ``delivery_metadata`` merges supplied routing anchors
     into an existing row so re-subscribing never discards them. New subs start
     caught up (``last_event_id`` =
     ``MAX(task_events.id)``) so the notifier never replays history at boot.
     """
     valid_mode = delivery_mode if delivery_mode in _NOTIFY_DELIVERY_MODES else None
-    # api_server is stateless: the adapter has no send(), the wake self-post IS
-    # the delivery. A plain 'notify' default would leave those subs with no
-    # delivery mechanism at all. Explicit modes still win.
-    insert_mode = valid_mode or ("notify+wake" if platform == "api_server" else "notify")
+    # A platform whose adapter has no usable passive send() delivers only through
+    # the wake self-post, so an omitted mode must land on a wake-carrying default — a
+    # plain 'notify' would consume the event with nothing delivered at all.
+    # Explicit modes still win.
+    insert_mode = valid_mode or _NO_PASSIVE_SEND_DEFAULT_MODE.get(platform, "notify")
     key = _sub_key(task_id, platform, chat_id, thread_id)
     with _kb.write_txn(conn):
         existing = conn.execute(
