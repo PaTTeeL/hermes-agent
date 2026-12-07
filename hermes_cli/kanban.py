@@ -193,6 +193,10 @@ def kanban_command(args: argparse.Namespace) -> int:
             return _err(f"kanban: unknown action {action!r}", 2)
         try:
             return int(handler(args) or 0)
+        except kbn.NotifyTargetError as exc:
+            # A refused subscription target is a usage error (rc 2), like every
+            # other malformed flag; other ValueErrors stay rc 1.
+            return _err(f"kanban: {exc}", 2)
         except (ValueError, RuntimeError, PermissionError) as exc:
             return _err(f"kanban: {exc}")
 

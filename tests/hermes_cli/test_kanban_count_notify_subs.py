@@ -44,12 +44,17 @@ def test_optional_filters_narrow_count_without_changing_unfiltered_count(kanban_
     conn = kbc.connect(board="default")
     try:
         tid = kb.create_task(conn, title="t", assignee="w")
-        kbn.add_notify_sub(conn, task_id=tid, platform="tui", chat_id="session-1")
+        # The 'tui' rows carry the session-key shape the TUI poller matches, so the
+        # fixture rows are valid subscription targets rather than inert data.
+        kbn.add_notify_sub(
+            conn, task_id=tid, platform="tui",
+            chat_id="agent:main:local:dm:session-1",
+        )
         kbn.add_notify_sub(
             conn,
             task_id=tid,
             platform="TUI",
-            chat_id="session-2",
+            chat_id="agent:main:local:dm:session-2",
             thread_id="thread-2",
         )
         kbn.add_notify_sub(
@@ -60,18 +65,18 @@ def test_optional_filters_narrow_count_without_changing_unfiltered_count(kanban_
 
     assert kbn.count_notify_subs(board="default") == 3
     assert kbn.count_notify_subs(board="default", platform="tui") == 2
-    assert kbn.count_notify_subs(board="default", chat_id="session-1") == 2
+    assert kbn.count_notify_subs(board="default", chat_id="session-1") == 1
     assert kbn.count_notify_subs(board="default", thread_id="thread-2") == 1
     assert kbn.count_notify_subs(
-        board="default", platform="tui", chat_id="session-1"
+        board="default", platform="tui", chat_id="agent:main:local:dm:session-1"
     ) == 1
     assert kbn.count_notify_subs(
-        board="default", platform="tui", chat_id="session-1", thread_id=""
+        board="default", platform="tui", chat_id="agent:main:local:dm:session-1", thread_id=""
     ) == 1
     assert kbn.count_notify_subs(
         board="default",
         platform="tui",
-        chat_id="session-2",
+        chat_id="agent:main:local:dm:session-2",
         thread_id="thread-2",
     ) == 1
     assert kbn.count_notify_subs(

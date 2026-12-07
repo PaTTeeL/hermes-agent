@@ -64,11 +64,90 @@ def _decode_notify_delivery_metadata(raw: Any) -> dict[str, Any]:
     return {str(key): value for key, value in data.items() if isinstance(value, _SCALAR_TYPES)}
 
 
+class NotifyTargetError(ValueError):
+    """A subscription target the notifier could never deliver to."""
+
+
+# The TUI poller's own delivery label. It is not a ``Platform`` member — no "tui"
+# messaging adapter exists — yet it is the label the TUI poll path matches on.
+_TUI_POLLER_LABEL = "tui"
+
+# Chat-id shapes per platform. A local/api_server subscription addresses a session
+# by its bare id; the TUI poller matches the full session key; a messaging
+# platform's own id is opaque and may legitimately contain ':' (Matrix rooms,
+# Slack threads), so only emptiness is enforced there.
+_BARE_CHAT_ID_PLATFORMS = frozenset({"local", "api_server"})
+
 # Platforms whose adapter has no usable passive send(): the wake self-post IS the
 # delivery on those paths, so the default delivery mode carries a wake. ``local``
 # answers with a no-op success, which made an omitted mode consume events while the
 # session received nothing — the same failure ``api_server``'s default avoids.
 _NO_PASSIVE_SEND_DEFAULT_MODE = {"local": "wake", "api_server": "notify+wake"}
+
+
+def _resolvable_notify_platform(label: str) -> bool:
+    """Whether ``label`` names a platform the notifier can route.
+
+    ``Platform(label)`` is the resolver itself: ``_missing_`` answers for the
+    built-in members, the bundled plugin platforms and anything registered at
+    runtime, so no second list is kept here. The TUI poller's label is accepted
+    beside it — it is a delivery destination, not a messaging platform.
+    """
+    from gateway.config import Platform
+
+    if label == _TUI_POLLER_LABEL:
+        return True
+    try:
+        Platform(label)
+    except ValueError:
+        return False
+    return True
+
+
+def _validate_chat_id(label: str, chat: str) -> None:
+    """Raise :class:`NotifyTargetError` when ``chat`` is not a deliverable target for
+    ``label``. The two local labels address a session by bare id; the TUI poller
+    matches the full session key; a messaging platform's own id is opaque."""
+    if label in _BARE_CHAT_ID_PLATFORMS:
+        if ":" in chat:
+            raise NotifyTargetError(
+                f"--chat-id {chat!r} is a routing key, not a session id — "
+                f"pass the session id alone (list yours with 'hermes sessions list')"
+            )
+    elif label == _TUI_POLLER_LABEL:
+        if ":" not in chat:
+            raise NotifyTargetError(
+                f"--chat-id {chat!r} is not a session key — the 'tui' label is "
+                f"matched by the TUI poller, which compares the full session key "
+                f"(e.g. agent:main:local:dm:<session id>)"
+            )
+
+
+def validate_notify_target(platform: str, chat_id: str) -> tuple[str, str]:
+    """Normalize and validate a subscription target; raises :class:`NotifyTargetError`.
+
+    ``platform`` resolves through the ``Platform`` registry (case-folded, bundled
+    plugin platforms included) or the TUI poller's label. ``chat_id`` must be
+    non-empty and free of control characters, and must match the shape its
+    platform delivers to: a bare session id for ``local``/``api_server``, the full
+    session key for ``tui``, anything non-empty for a messaging platform.
+    """
+    label = str(platform or "").strip().lower()
+    if not label:
+        raise NotifyTargetError("--platform is required")
+    if not _resolvable_notify_platform(label):
+        raise NotifyTargetError(
+            f"unknown platform {platform!r} — expected a built-in platform, an "
+            f"installed plugin platform, or the TUI poller label 'tui'"
+        )
+    chat = str(chat_id or "").strip()
+    if not chat:
+        raise NotifyTargetError("--chat-id is required")
+    if any(ord(ch) < 32 for ch in chat):
+        raise NotifyTargetError("--chat-id contains control characters")
+    _validate_chat_id(label, chat)
+    return label, chat
+
 
 def add_notify_sub(
     conn: sqlite3.Connection,
@@ -91,18 +170,26 @@ def add_notify_sub(
     replayed on active wake: ``build_session_key`` prefers the alt id, so
     omitting it would key the wake into a different session. ``None`` keeps an
     existing row's value. ``delivery_mode``: ``None`` leaves an existing row
-    untouched, an explicit valid value is last-write-wins, and an omitted or unknown
-    value takes the platform's default (``wake`` for ``local``, ``notify+wake`` for
-    ``api_server``, ``notify`` elsewhere — see :data:`_NO_PASSIVE_SEND_DEFAULT_MODE`).
-    ``delivery_metadata`` merges supplied routing anchors
-    into an existing row so re-subscribing never discards them. New subs start
-    caught up (``last_event_id`` =
+    untouched, an explicit valid value is last-write-wins, and an omitted or
+    unknown value takes the platform's default (``wake`` for ``local``,
+    ``notify+wake`` for ``api_server``, ``notify`` elsewhere — see
+    :data:`_NO_PASSIVE_SEND_DEFAULT_MODE`). ``delivery_metadata`` merges supplied
+    routing anchors into an existing row so re-subscribing never discards them.
+    New subs start caught up (``last_event_id`` =
     ``MAX(task_events.id)``) so the notifier never replays history at boot.
+
+    The target itself is validated first (:func:`validate_notify_target`):
+    an unknown platform, a routing key where a bare session id belongs, or a
+    bare id where the TUI poller's session key belongs raises
+    :class:`NotifyTargetError` instead of writing a row the notifier skips
+    in silence. The platform label is stored case-folded, so a caller passing
+    ``Local`` lands on the same row as ``local``.
     """
+    platform, chat_id = validate_notify_target(platform, chat_id)
     valid_mode = delivery_mode if delivery_mode in _NOTIFY_DELIVERY_MODES else None
     # A platform whose adapter has no usable passive send() delivers only through
-    # the wake self-post, so an omitted mode must land on a wake-carrying default — a
-    # plain 'notify' would consume the event with nothing delivered at all.
+    # the wake self-post, so an omitted mode must land on a wake-carrying default —
+    # a plain 'notify' would consume the event with nothing delivered at all.
     # Explicit modes still win.
     insert_mode = valid_mode or _NO_PASSIVE_SEND_DEFAULT_MODE.get(platform, "notify")
     key = _sub_key(task_id, platform, chat_id, thread_id)

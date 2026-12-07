@@ -85,8 +85,15 @@ _TENANT = _arg("--tenant", help="Tenant namespace")
 _PRIORITY = _arg("--priority", type=int, default=0, help="Priority tiebreaker")
 _RECLAIM_REASON = _reason("Human-readable reason (recorded on the reclaimed event)")
 _NOTIFY_TARGET = (
-    _arg("--platform", required=True),
-    _arg("--chat-id", required=True),
+    _arg("--platform", required=True,
+         help="Where to deliver. A built-in platform (local, telegram, discord, "
+              "slack, api_server, ...), an installed plugin platform, or 'tui' "
+              "for the TUI session poller. Unknown names are refused."),
+    _arg("--chat-id", required=True,
+         help="Chat id for that platform: the bare session id for local or "
+              "api_server (hermes sessions list), the full session key "
+              "agent:main:local:dm:<id> for tui, or its own chat id for a "
+              "messaging platform."),
     _arg("--thread-id"),
 )
 _STEP_HANDOFF = (
